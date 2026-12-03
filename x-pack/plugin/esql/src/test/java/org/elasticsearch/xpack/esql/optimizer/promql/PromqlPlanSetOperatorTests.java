@@ -138,6 +138,43 @@ public class PromqlPlanSetOperatorTests extends AbstractPromqlPlanOptimizerTests
     }
 
     /**
+     * A set operator that matches on {@code __name__}, or stands under a match on it, is answered where its operands carry
+     * no metric name: aggregates that group by other labels, and set operators between them. It stays rejected where one may
+     * carry a name: a union of selectors, whose labels stay in a label container, and a set operator with a
+     * {@code by (__name__)} branch, on whichever side that branch is.
+     */
+    public void testSetOperatorsAndMatchingOnMetricName() {
+        assumeTrue("and, unless and a nested or require the label container functions", containerFunctions());
+        for (String query : List.of(
+            "sum by (cluster) (network.eth0.tx) and on (__name__, cluster) sum by (cluster) (network.eth0.rx)",
+            "sum by (cluster) (network.eth0.tx) unless on (__name__, cluster) sum by (cluster) (network.eth0.rx)",
+            "sum by (cluster) (network.eth0.tx) or on (__name__, cluster) sum by (cluster) (network.eth0.rx)",
+            "(sum by (cluster) (network.eth0.tx) unless sum by (cluster) (network.eth0.rx)) / on (__name__, cluster) "
+                + "sum by (cluster) (network.cost)",
+            "sum by (cluster, pod) (network.eth0.tx) * on (cluster) group_left (__name__) "
+                + "(sum by (cluster) (network.eth0.rx) or sum by (cluster) (network.cost))"
+        )) {
+            assertNotNull(query, planPromql("PROMQL index=k8s step=5m result=(" + query + ")"));
+        }
+        for (String query : List.of(
+            "(network.eth0.tx or network.eth0.rx) / on (__name__, cluster, pod, region) sum by (cluster, pod, region) (network.cost)",
+            "network.eth0.tx and on (__name__, cluster, pod, region) network.eth0.rx",
+            "sum by (__name__, cluster) (network.eth0.tx) and on (__name__, cluster) sum by (__name__, cluster) (network.eth0.rx)",
+            "(sum by (__name__, cluster) (network.eth0.tx) or sum by (cluster) (network.eth0.rx)) / on (__name__, cluster) "
+                + "sum by (cluster) (network.cost)",
+            "(sum by (cluster) (network.eth0.tx) and on (cluster) sum by (__name__, cluster) (network.eth0.rx)) "
+                + "/ on (__name__, cluster) sum by (cluster) (network.cost)"
+        )) {
+            VerificationException e = assertThrows(
+                query,
+                VerificationException.class,
+                () -> planPromql("PROMQL index=k8s step=5m result=(" + query + ")")
+            );
+            assertThat(query, e.getMessage(), containsString("matching on __name__ is not supported at this time"));
+        }
+    }
+
+    /**
      * {@code unless} keeps the left series no right one matches. Its join keeps every left row, and the rows a right series
      * matched are filtered out rather than left without a value: a node above that does not read the value, as
      * {@code timestamp} or {@code limitk}, would otherwise take them for elements of the result.
