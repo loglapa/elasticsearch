@@ -22,6 +22,7 @@ import org.elasticsearch.xpack.esql.core.expression.UnresolvedAttribute;
 import org.elasticsearch.xpack.esql.core.expression.function.Function;
 import org.elasticsearch.xpack.esql.core.tree.Source;
 import org.elasticsearch.xpack.esql.core.type.DataType;
+import org.elasticsearch.xpack.esql.expression.function.scalar.conditional.Case;
 import org.elasticsearch.xpack.esql.expression.function.scalar.convert.ToDouble;
 import org.elasticsearch.xpack.esql.expression.function.scalar.nulls.Coalesce;
 import org.elasticsearch.xpack.esql.expression.function.scalar.timeseries.TimeSeriesMetadataFilter;
@@ -749,15 +750,18 @@ public abstract sealed class VectorBinaryOperator extends BinaryPlan implements 
 
     /**
      * A filter comparison of a vector against a scalar that reads no source: the vector, aggregated per series, keeps the
-     * series the comparison holds for, with its own value whichever side the scalar is on, as Prometheus does.
+     * series the comparison holds for, with its own value whichever side the scalar is on, as Prometheus does. A vector
+     * that reads no source either, as {@code vector(1)} does, has no series to aggregate: it stays an expression of the
+     * step, like every other operator over it, without a value where the comparison fails.
      */
     private IntermediateResult translateFilter(TranslationContext context, VectorBinaryComparison comparison) {
         boolean scalarLeft = PromqlPlan.returnsScalar(left());
+        LogicalPlan operand = scalarLeft ? right() : left();
         // The comparison filters each series, so the vector keeps one row per series up to the filter.
         TranslationContext perSeries = context.withRequired(union(context.required(), open()));
-        IntermediateResult vector = perSeries.translate(scalarLeft ? right() : left());
+        IntermediateResult vector = perSeries.translate(operand);
         IntermediateResult scalar = context.translate(scalarLeft ? left() : right());
-        IntermediateResult table = vector.kind().afterInitialAggregation
+        IntermediateResult table = vector.kind().afterInitialAggregation || hasSourceBackedExpression(operand) == false
             ? vector
             : context.collapse(vector, vector.schema(), vector.value());
         Expression value = new ToDouble(table.value().source(), table.value());
@@ -765,6 +769,9 @@ public abstract sealed class VectorBinaryOperator extends BinaryPlan implements 
         Expression condition = scalarLeft
             ? comparison.op().asFunction().create(source(), threshold, value, context.configuration())
             : comparison.op().asFunction().create(source(), value, threshold, context.configuration());
+        if (table.kind().afterInitialAggregation == false) {
+            return table.with(table.plan(), table.schema(), new Case(source(), condition, List.of(value, Literal.NULL)));
+        }
         return table.with(new Filter(source(), table.plan(), condition), table.schema(), table.value());
     }
 
