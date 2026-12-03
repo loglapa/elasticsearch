@@ -1756,6 +1756,13 @@ public class TimeSeriesIT extends AbstractEsqlIntegTestCase {
         assertPromqlColumns(index, onlyNamed, "__name__", List.of(List.of(1.0, "a"), List.of(3.0, "b")));
         assertRowsAnyOrder(promqlQuery(index, "abs(" + named + ")") + " | KEEP result", List.of(List.of(1.0), List.of(3.0)));
         assertRowsAnyOrder(promqlQuery(index, named + " * 2") + " | KEEP result", List.of(List.of(2.0), List.of(6.0)));
+        // An aggregation above asks for fewer labels than the series hold: the host still keeps them apart.
+        assertPromqlValue(index, "sum by (__name__) (abs(" + named + "))", 4.0);
+        assertPromqlValue(index, "sum without (host) (abs(" + named + "))", 4.0);
+        assertPromqlValue(index, "sum by (__name__, cluster) (" + named + " * 2)", 8.0);
+        assertPromqlValue(index, "sum(abs(" + named + "))", 4.0);
+        assertPromqlValue(index, "count(" + named + " > bool 0)", 2.0);
+        assertPromqlValue(index, "max by (cluster) (-" + named + ")", -1.0);
         for (String merging : List.of(
             "abs(" + onlyNamed + ")",
             onlyNamed + " * 2",
@@ -1779,6 +1786,14 @@ public class TimeSeriesIT extends AbstractEsqlIntegTestCase {
         assertPromqlColumns(stored, "sum by (__name__) (tx or rx)", "__name__", List.of(List.of(1.0, "tx"), List.of(3.0, "rx")));
         var error = expectThrows(Exception.class, () -> run(promqlQuery(stored, "abs(sum by (__name__) (tx or rx))")));
         assertThat(error.getMessage(), containsString("input must not have duplicates"));
+        // A row without a value is no series: the two an operator folded over both metrics leaves, one for each name, do not
+        // fail the query, with a value drop of the name or with a comparison.
+        for (String folded : List.of(
+            "sum by (__name__, cluster) (tx) / sum by (__name__, cluster) (rx)",
+            "sum by (__name__, cluster) (tx) > bool sum by (__name__, cluster) (rx)"
+        )) {
+            run(promqlQuery(stored, folded)).close();
+        }
     }
 
     /**
