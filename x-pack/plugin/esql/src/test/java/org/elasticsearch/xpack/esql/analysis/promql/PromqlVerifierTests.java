@@ -1181,6 +1181,7 @@ public class PromqlVerifierTests extends ESTestCase {
     }
 
     public void testRelabelDestinationCollidingWithReservedColumnRejectedOverLabelContainers() {
+        assumeTrue("PromQL label container functions are required", EsqlCapabilities.Cap.PROMQL_TIMESERIES_METADATA_FUNCTIONS.isEnabled());
         // The relabeled table holds its destination as a column beside the label container and the keys derived from it, so
         // a destination of one of those names is rejected wherever the relabel sits, under a `by(...)` too.
         tsdb.minimumTransportVersion(TransportVersion.current());
@@ -1207,6 +1208,7 @@ public class PromqlVerifierTests extends ESTestCase {
     }
 
     public void testRelabelPrefixedDestinationNamingHeldLabelRejectedOverLabelContainers() {
+        assumeTrue("PromQL label container functions are required", EsqlCapabilities.Cap.PROMQL_TIMESERIES_METADATA_FUNCTIONS.isEnabled());
         // A `labels.`-prefixed destination names the label of its bare form. Where that label is one the operand holds, a
         // relabel that reaches the output would show it under the written name, so the query has to name the label itself.
         tsdb.minimumTransportVersion(TransportVersion.current());
