@@ -7,6 +7,7 @@
 
 package org.elasticsearch.xpack.esql.expression.function.aggregate;
 
+import org.elasticsearch.test.TransportVersionUtils;
 import org.elasticsearch.xpack.esql.core.expression.Expression;
 import org.elasticsearch.xpack.esql.core.tree.Source;
 import org.elasticsearch.xpack.esql.expression.AbstractExpressionSerializationTests;
@@ -14,6 +15,23 @@ import org.elasticsearch.xpack.esql.expression.AbstractExpressionSerializationTe
 import java.io.IOException;
 
 public class DerivSerializationTests extends AbstractExpressionSerializationTests<Deriv> {
+    /** A mixed cluster must keep raw sums even on a link between two upgraded nodes. */
+    public void testLegacyIntermediateState() throws IOException {
+        var previous = TransportVersionUtils.getPreviousVersion(Deriv.DERIV_CENTERED_MOMENTS);
+        Deriv current = new Deriv(
+            randomSource(),
+            randomChildSupportedOn(previous),
+            randomChildSupportedOn(previous),
+            randomChildSupportedOn(previous),
+            randomChildSupportedOn(previous)
+        );
+        Deriv legacy = current.forMinimumVersion(previous);
+        assertNotEquals(current, legacy);
+        assertEquals(legacy, copyInstance(legacy));
+        assertEquals(legacy, copyInstance(legacy, previous));
+        assertEquals(legacy, legacy.replaceChildren(legacy.children()));
+    }
+
     @Override
     protected Deriv createTestInstance() {
         Source source = randomSource();

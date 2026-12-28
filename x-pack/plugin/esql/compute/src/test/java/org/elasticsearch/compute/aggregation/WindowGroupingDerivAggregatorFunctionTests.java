@@ -50,14 +50,10 @@ public class WindowGroupingDerivAggregatorFunctionTests extends WindowGroupingAg
             }
         }
 
-        SimpleLinearRegressionWithTimeseries slr = new SimpleLinearRegressionWithTimeseries(false);
-        slr.add(BUCKET_0, 1.0d);
-        slr.add(BUCKET_2, 3.0d);
-
         assertThat(actual.size(), equalTo(3));
         assertThat(actual.get(BUCKET_0), nullValue());
         assertThat(actual.get(BUCKET_1), nullValue());
-        assertThat(actual.get(BUCKET_2), closeTo(slr.slope(), 1e-12));
+        assertThat(actual.get(BUCKET_2), closeTo(2.0 / 120, 1e-12));
     }
 
     @Override

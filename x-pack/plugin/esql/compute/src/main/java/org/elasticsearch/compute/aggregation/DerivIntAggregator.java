@@ -20,13 +20,15 @@ import org.elasticsearch.compute.operator.DriverContext;
         @IntermediateState(name = "sumVal", type = "DOUBLE"),
         @IntermediateState(name = "sumTs", type = "DOUBLE"),
         @IntermediateState(name = "sumTsVal", type = "DOUBLE"),
-        @IntermediateState(name = "sumTsSq", type = "DOUBLE"), }
+        @IntermediateState(name = "sumTsSq", type = "DOUBLE"),
+        @IntermediateState(name = "origin", type = "LONG"),
+        @IntermediateState(name = "valueOrigin", type = "DOUBLE") }
 )
 @GroupingAggregator
 class DerivIntAggregator {
 
     public static SimpleLinearRegressionWithTimeseries initSingle(DriverContext driverContext, boolean dateNanos) {
-        return new SimpleLinearRegressionWithTimeseries(dateNanos);
+        return new SimpleLinearRegressionWithTimeseries(dateNanos, true);
     }
 
     public static void combine(SimpleLinearRegressionWithTimeseries current, int value, long timestamp) {
@@ -39,9 +41,11 @@ class DerivIntAggregator {
         double sumVal,
         double sumTs,
         double sumTsVal,
-        double sumTsSq
+        double sumTsSq,
+        long origin,
+        double valueOrigin
     ) {
-        DerivDoubleAggregator.combineIntermediate(state, count, sumVal, sumTs, sumTsVal, sumTsSq);
+        DerivDoubleAggregator.combineIntermediate(state, count, sumVal, sumTs, sumTsVal, sumTsSq, origin, valueOrigin);
     }
 
     public static Block evaluateFinal(SimpleLinearRegressionWithTimeseries state, DriverContext driverContext) {
@@ -49,7 +53,7 @@ class DerivIntAggregator {
     }
 
     public static DerivDoubleAggregator.GroupingState initGrouping(DriverContext driverContext, boolean dateNanos) {
-        return new DerivDoubleAggregator.GroupingState(driverContext.bigArrays(), dateNanos);
+        return new DerivDoubleAggregator.GroupingState(driverContext.bigArrays(), dateNanos, true);
     }
 
     public static void combine(DerivDoubleAggregator.GroupingState state, int groupId, int value, long timestamp) {
@@ -63,9 +67,11 @@ class DerivIntAggregator {
         double sumVal,
         double sumTs,
         double sumTsVal,
-        double sumTsSq
+        double sumTsSq,
+        long origin,
+        double valueOrigin
     ) {
-        combineIntermediate(state.getAndGrow(groupId), count, sumVal, sumTs, sumTsVal, sumTsSq);
+        combineIntermediate(state.getAndGrow(groupId), count, sumVal, sumTs, sumTsVal, sumTsSq, origin, valueOrigin);
     }
 
     public static Block evaluateFinal(

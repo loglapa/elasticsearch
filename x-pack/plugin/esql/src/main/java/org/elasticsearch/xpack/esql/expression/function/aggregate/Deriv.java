@@ -7,12 +7,17 @@
 
 package org.elasticsearch.xpack.esql.expression.function.aggregate;
 
+import org.elasticsearch.TransportVersion;
 import org.elasticsearch.common.io.stream.NamedWriteableRegistry;
 import org.elasticsearch.common.io.stream.StreamInput;
+import org.elasticsearch.common.io.stream.StreamOutput;
 import org.elasticsearch.compute.aggregation.AggregatorFunctionSupplier;
 import org.elasticsearch.compute.aggregation.DerivDoubleAggregatorFunctionSupplier;
 import org.elasticsearch.compute.aggregation.DerivIntAggregatorFunctionSupplier;
 import org.elasticsearch.compute.aggregation.DerivLongAggregatorFunctionSupplier;
+import org.elasticsearch.compute.aggregation.LegacyDerivDoubleAggregatorFunctionSupplier;
+import org.elasticsearch.compute.aggregation.LegacyDerivIntAggregatorFunctionSupplier;
+import org.elasticsearch.compute.aggregation.LegacyDerivLongAggregatorFunctionSupplier;
 import org.elasticsearch.xpack.esql.core.expression.AnyNullIsNull;
 import org.elasticsearch.xpack.esql.core.expression.Expression;
 import org.elasticsearch.xpack.esql.core.expression.Literal;
@@ -53,7 +58,10 @@ public class Deriv extends TimeSeriesAggregateFunction implements ToAggregator, 
         .example("deriv(node_memory_free_bytes[5m])")
         .stack(PromqlFunctionDefinition.STACK_PREVIEW_9_4_GA_9_5)
         .name("deriv");
+    public static final TransportVersion DERIV_CENTERED_MOMENTS = TransportVersion.fromName("esql_deriv_centered_moments");
+
     private final Expression timestamp;
+    private final boolean centered;
 
     @FunctionInfo(
         type = FunctionType.TIME_SERIES_AGGREGATE,
@@ -84,8 +92,29 @@ public class Deriv extends TimeSeriesAggregateFunction implements ToAggregator, 
     }
 
     public Deriv(Source source, Expression field, Expression timestamp, Expression filter, Expression window) {
+        this(source, field, timestamp, filter, window, true);
+    }
+
+    private Deriv(Source source, Expression field, Expression timestamp, Expression filter, Expression window, boolean centered) {
         super(source, List.of(field, timestamp), filter, window, List.of());
         this.timestamp = timestamp;
+        this.centered = centered;
+    }
+
+    /** Every producer and reducer must agree on the layout of the intermediate columns, even on newer nodes. */
+    public Deriv forMinimumVersion(TransportVersion minimumVersion) {
+        if (centered && minimumVersion.supports(DERIV_CENTERED_MOMENTS) == false) {
+            return new Deriv(source(), field(), timestamp, filter(), window(), false);
+        }
+        return this;
+    }
+
+    @Override
+    public void writeTo(StreamOutput out) throws IOException {
+        super.writeTo(out);
+        if (out.getTransportVersion().supports(DERIV_CENTERED_MOMENTS)) {
+            out.writeBoolean(centered);
+        }
     }
 
     private static Deriv readFrom(StreamInput in) throws IOException {
@@ -94,7 +123,8 @@ public class Deriv extends TimeSeriesAggregateFunction implements ToAggregator, 
         Expression filter = in.readNamedWriteable(Expression.class);
         Expression window = in.readNamedWriteable(Expression.class);
         Expression timestamp = in.readNamedWriteableCollectionAsList(Expression.class).getFirst();
-        return new Deriv(source, field, timestamp, filter, window);
+        boolean centered = in.getTransportVersion().supports(DERIV_CENTERED_MOMENTS) && in.readBoolean();
+        return new Deriv(source, field, timestamp, filter, window, centered);
     }
 
     @Override
@@ -125,12 +155,22 @@ public class Deriv extends TimeSeriesAggregateFunction implements ToAggregator, 
 
     @Override
     public Expression replaceChildren(List<Expression> newChildren) {
-        return new Deriv(source(), newChildren.get(0), newChildren.get(1), newChildren.get(2), newChildren.get(3));
+        return new Deriv(source(), newChildren.get(0), newChildren.get(1), newChildren.get(2), newChildren.get(3), centered);
     }
 
     @Override
     protected NodeInfo<? extends Expression> info() {
-        return NodeInfo.create(this, Deriv::new, field(), timestamp, filter(), window());
+        return NodeInfo.create(this, Deriv::new, field(), timestamp, filter(), window(), centered);
+    }
+
+    @Override
+    public boolean equals(Object obj) {
+        return super.equals(obj) && centered == ((Deriv) obj).centered;
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(super.hashCode(), centered);
     }
 
     @Override
@@ -143,9 +183,15 @@ public class Deriv extends TimeSeriesAggregateFunction implements ToAggregator, 
         final DataType type = field().dataType();
         final boolean isDateNanos = timestamp.dataType() == DataType.DATE_NANOS;
         return switch (type) {
-            case DOUBLE -> new DerivDoubleAggregatorFunctionSupplier(isDateNanos);
-            case LONG -> new DerivLongAggregatorFunctionSupplier(isDateNanos);
-            case INTEGER -> new DerivIntAggregatorFunctionSupplier(isDateNanos);
+            case DOUBLE -> centered
+                ? new DerivDoubleAggregatorFunctionSupplier(isDateNanos)
+                : new LegacyDerivDoubleAggregatorFunctionSupplier(isDateNanos);
+            case LONG -> centered
+                ? new DerivLongAggregatorFunctionSupplier(isDateNanos)
+                : new LegacyDerivLongAggregatorFunctionSupplier(isDateNanos);
+            case INTEGER -> centered
+                ? new DerivIntAggregatorFunctionSupplier(isDateNanos)
+                : new LegacyDerivIntAggregatorFunctionSupplier(isDateNanos);
             default -> throw new IllegalArgumentException("Unsupported data type for deriv aggregation: " + type);
         };
     }

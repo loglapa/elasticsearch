@@ -25,13 +25,15 @@ import org.elasticsearch.core.Releasables;
         @IntermediateState(name = "sumVal", type = "DOUBLE"),
         @IntermediateState(name = "sumTs", type = "DOUBLE"),
         @IntermediateState(name = "sumTsVal", type = "DOUBLE"),
-        @IntermediateState(name = "sumTsSq", type = "DOUBLE"), }
+        @IntermediateState(name = "sumTsSq", type = "DOUBLE"),
+        @IntermediateState(name = "origin", type = "LONG"),
+        @IntermediateState(name = "valueOrigin", type = "DOUBLE") }
 )
 @GroupingAggregator
 class DerivDoubleAggregator {
 
     public static SimpleLinearRegressionWithTimeseries initSingle(DriverContext driverContext, boolean dateNanos) {
-        return new SimpleLinearRegressionWithTimeseries(dateNanos);
+        return new SimpleLinearRegressionWithTimeseries(dateNanos, true);
     }
 
     public static void combine(SimpleLinearRegressionWithTimeseries current, double value, long timestamp) {
@@ -44,13 +46,11 @@ class DerivDoubleAggregator {
         double sumVal,
         double sumTs,
         double sumTsVal,
-        double sumTsSq
+        double sumTsSq,
+        long origin,
+        double valueOrigin
     ) {
-        state.count += count;
-        state.sumVal += sumVal;
-        state.sumTs += sumTs;
-        state.sumTsVal += sumTsVal;
-        state.sumTsSq += sumTsSq;
+        state.merge(count, sumVal, sumTs, sumTsVal, sumTsSq, origin, valueOrigin);
     }
 
     public static Block evaluateFinal(SimpleLinearRegressionWithTimeseries state, DriverContext driverContext) {
@@ -63,7 +63,7 @@ class DerivDoubleAggregator {
     }
 
     public static GroupingState initGrouping(DriverContext driverContext, boolean dateNanos) {
-        return new GroupingState(driverContext.bigArrays(), dateNanos);
+        return new GroupingState(driverContext.bigArrays(), dateNanos, true);
     }
 
     public static void combine(GroupingState state, int groupId, double value, long timestamp) {
@@ -77,9 +77,11 @@ class DerivDoubleAggregator {
         double sumVal,
         double sumTs,
         double sumTsVal,
-        double sumTsSq
+        double sumTsSq,
+        long origin,
+        double valueOrigin
     ) {
-        combineIntermediate(state.getAndGrow(groupId), count, sumVal, sumTs, sumTsVal, sumTsSq);
+        combineIntermediate(state.getAndGrow(groupId), count, sumVal, sumTs, sumTsVal, sumTsSq, origin, valueOrigin);
     }
 
     public static Block evaluateFinal(GroupingState state, IntVector selectedGroups, GroupingAggregatorEvaluationContext ctx) {
@@ -105,11 +107,13 @@ class DerivDoubleAggregator {
     public static final class GroupingState extends AbstractArrayState {
         private ObjectArray<SimpleLinearRegressionWithTimeseries> states;
         final boolean dateNanos;
+        final boolean centered;
 
-        GroupingState(BigArrays bigArrays, boolean dateNanos) {
+        GroupingState(BigArrays bigArrays, boolean dateNanos, boolean centered) {
             super(bigArrays);
             states = bigArrays.newObjectArray(1);
             this.dateNanos = dateNanos;
+            this.centered = centered;
         }
 
         SimpleLinearRegressionWithTimeseries get(int groupId) {
@@ -125,7 +129,7 @@ class DerivDoubleAggregator {
             }
             SimpleLinearRegressionWithTimeseries slr = states.get(groupId);
             if (slr == null) {
-                slr = new SimpleLinearRegressionWithTimeseries(dateNanos);
+                slr = new SimpleLinearRegressionWithTimeseries(dateNanos, centered);
                 states.set(groupId, slr);
             }
             return slr;
@@ -144,10 +148,16 @@ class DerivDoubleAggregator {
                 var sumTsBuilder = driverContext.blockFactory().newDoubleVectorFixedBuilder(selected.getPositionCount());
                 var sumTsValBuilder = driverContext.blockFactory().newDoubleVectorFixedBuilder(selected.getPositionCount());
                 var sumTsSqBuilder = driverContext.blockFactory().newDoubleVectorFixedBuilder(selected.getPositionCount());
+                var origins = centered ? driverContext.blockFactory().newLongVectorFixedBuilder(selected.getPositionCount()) : null;
+                var values = centered ? driverContext.blockFactory().newDoubleVectorFixedBuilder(selected.getPositionCount()) : null;
             ) {
                 for (int i = 0; i < selected.getPositionCount(); i++) {
                     int groupId = selected.getInt(i);
                     SimpleLinearRegressionWithTimeseries slr = get(groupId);
+                    if (centered) {
+                        origins.appendLong(slr == null ? 0 : slr.origin);
+                        values.appendDouble(slr == null ? 0 : slr.valueOrigin);
+                    }
                     if (slr == null) {
                         countBuilder.appendLong(0);
                         sumValBuilder.appendDouble(0d);
@@ -167,6 +177,10 @@ class DerivDoubleAggregator {
                 blocks[offset + 2] = sumTsBuilder.build().asBlock();
                 blocks[offset + 3] = sumTsValBuilder.build().asBlock();
                 blocks[offset + 4] = sumTsSqBuilder.build().asBlock();
+                if (centered) {
+                    blocks[offset + 5] = origins.build().asBlock();
+                    blocks[offset + 6] = values.build().asBlock();
+                }
             }
         }
     }

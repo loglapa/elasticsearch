@@ -30,6 +30,7 @@ import org.elasticsearch.xpack.esql.core.util.Holder;
 import org.elasticsearch.xpack.esql.expression.SurrogateExpression;
 import org.elasticsearch.xpack.esql.expression.function.aggregate.AggregateFunction;
 import org.elasticsearch.xpack.esql.expression.function.aggregate.Avg;
+import org.elasticsearch.xpack.esql.expression.function.aggregate.Deriv;
 import org.elasticsearch.xpack.esql.expression.function.aggregate.DimensionValues;
 import org.elasticsearch.xpack.esql.expression.function.aggregate.FilteredExpression;
 import org.elasticsearch.xpack.esql.expression.function.aggregate.PackDimsAgg;
@@ -207,6 +208,9 @@ public final class TranslateTimeSeriesAggregate extends AnalyzerRules.Parameteri
                 // due to InsertDefaultInnerTimeSeriesAggregate, we'll always have a TimeSeriesAggregateFunction here
                 Expression outerAgg = function.transformDown(AggregateFunction.class, af -> {
                     if (af instanceof TimeSeriesAggregateFunction tsAgg) {
+                        if (tsAgg instanceof Deriv deriv) {
+                            tsAgg = deriv.forMinimumVersion(context.minimumVersion());
+                        }
                         return addToFirstPass(tsAgg, timeSeriesAggs, firstPassAggs, internalNames, requiredTimeSeriesSource);
                     }
                     return withLossySummation(withoutInlineFilter(af));

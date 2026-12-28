@@ -79,32 +79,33 @@ public class DerivTests extends AbstractAggregationTestCase {
             }
             fieldTypedData = TestCaseSupplier.TypedData.multiRow(dataRows, type, fieldTypedData.name());
             List<Long> timestamps = new ArrayList<>();
-            long lastTimestamp = randomLongBetween(0, 1_000_000);
+            long lastTimestamp = randomLongBetween(1_700_000_000_000L, 1_800_000_000_000L);
             for (int row = 0; row < dataRows.size(); row++) {
                 lastTimestamp += randomLongBetween(1, 10_000);
                 timestamps.add(lastTimestamp);
             }
             timestamps = timestamps.reversed();
-            double sumVal = 0d;
-            double sumTs = 0d;
-            double sumTsVal = 0d;
-            double sumTsSquare = 0d;
+            // Independent two-pass regression on offsets from the first timestamp.
+            long origin = timestamps.isEmpty() ? 0 : timestamps.getFirst();
+            double sumVal = 0;
+            double sumTime = 0;
             int count = 0;
             for (int i = 0; i < dataRows.size(); i++) {
-                Object row = dataRows.get(i);
-                if (row == null) {
-                    continue;
+                if (dataRows.get(i) instanceof Number value) {
+                    sumVal += value.doubleValue();
+                    sumTime += timestamps.get(i) - origin;
+                    count++;
                 }
-                double val = ((Number) row).doubleValue();
-                long ts = timestamps.get(i);
-                count++;
-                sumVal += val;
-                sumTs += ts;
-                sumTsVal += ts * val;
-                sumTsSquare += ts * ts;
             }
-            double numerator = count * sumTsVal - sumTs * sumVal;
-            double denominator = count * sumTsSquare - sumTs * sumTs;
+            double numerator = 0;
+            double denominator = 0;
+            for (int i = 0; i < dataRows.size(); i++) {
+                if (dataRows.get(i) instanceof Number value) {
+                    double dt = (timestamps.get(i) - origin) - sumTime / count;
+                    numerator += dt * (value.doubleValue() - sumVal / count);
+                    denominator += dt * dt;
+                }
+            }
             Matcher<?> matcher;
             if (count < 2 || denominator == 0d) {
                 matcher = Matchers.nullValue();
